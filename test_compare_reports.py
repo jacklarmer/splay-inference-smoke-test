@@ -90,6 +90,21 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Use reports from the same fixture revision.", result.stdout)
 
+    def test_strict_refuses_legacy_cases_without_digests(self):
+        result = self.cli(
+            [row("a", "pass"), row("b", "pass", digest=HASH_B)],
+            [row("a", "fail", digest=HASH_A), row("b", "pass", digest=HASH_B)],
+            "--strict", "--json",
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["unverified_definitions"], 1)
+        self.assertEqual(report["counts"]["regression"], 0)
+        self.assertEqual(report["counts"]["unchanged"], 1)
+        self.assertEqual(report["cases"]["noncomparable"], [
+            {"id": "a", "reason": "definition_unverified"},
+        ])
+
     def test_invalid_input_does_not_print_report_values_or_paths(self):
         for candidate in (
             "this report contains sensitive-sentinel",
