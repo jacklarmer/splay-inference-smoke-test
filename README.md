@@ -8,6 +8,22 @@ A small, synthetic regression check for local text models. The intended question
 
 `data/test.jsonl` contains the `test` split. Each row has an ID, an evaluation group, an optional paired lookup ID, a prompt, its expected output, and a scoring rule.
 
+## Run it locally
+
+With Python 3.9+ and an OpenAI-compatible server already running:
+
+```bash
+python3 run_smoke.py --model YOUR_LOCAL_MODEL \
+  --endpoint http://127.0.0.1:8000/v1/chat/completions \
+  --report smoke-report.json
+```
+
+The runner sends the 32 synthetic prompts one at a time with temperature zero and non-streaming responses. It applies the scoring rules below, reports each case as pass, fail, or API error, and shows the four short/long pairs. A report contains case IDs, categories, and status codes, not prompts, answers, raw model responses, credentials, or server/model identifiers. Record model and engine versions separately when comparing runs.
+
+The endpoint must be loopback; the runner does not use proxies, follow redirects, or retry. If the local server requires authentication, supply its key through the `SPLAY_SMOKE_API_KEY` environment variable. If you omit `--report`, JSON goes to standard output. Exit codes: 0 for all passes, 1 for scoring failures only, and 2 if any request or setup errors occurred. This is a functional check, not a latency or throughput measurement. Run the local mock-server tests with `python3 test_run_smoke.py`.
+
+The same fixtures are available on [Hugging Face](https://huggingface.co/datasets/jacklarmer/splay-inference-smoke-test).
+
 ## How to compare runs
 
 1. Run the same raw prompts through two configurations of the same model revision. Keep the chat template, generation limit, sampling settings, and concurrency fixed. Use greedy decoding if both engines support it and record any unavoidable differences.
