@@ -44,7 +44,7 @@ def read_report(path):
     return indexed
 
 
-def compare(before, after):
+def compare(before, after, strict=False):
     result = {name: [] for name in CATEGORIES}
     unverified = 0
     for case_id in sorted(before.keys() | after.keys()):
@@ -59,6 +59,10 @@ def compare(before, after):
         elif old[2] and new[2] and old[2] != new[2]:
             category = "noncomparable"
             details["reason"] = "definition_changed"
+        elif strict and not (old[2] and new[2]):
+            unverified += 1
+            category = "noncomparable"
+            details["reason"] = "definition_unverified"
         else:
             old_status, new_status = old[1], new[1]
             details.update(before=old_status, after=new_status)
@@ -83,6 +87,8 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--json", action="store_true", help="write structured summary to stdout")
+    parser.add_argument("--strict", action="store_true",
+                        help="require matching definition fingerprints for every compared case")
     args = parser.parse_args()
 
     before, after = None, None
@@ -95,7 +101,7 @@ def main():
     except (OSError, UnicodeError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         parser.error("candidate report is unreadable or invalid")
 
-    result = compare(before, after)
+    result = compare(before, after, strict=args.strict)
     counts = result["counts"]
     if args.json:
         print(json.dumps(result, indent=2))
@@ -109,7 +115,8 @@ def main():
         if result["unverified_definitions"]:
             print(
                 f"Note: {result['unverified_definitions']} case definitions could not be verified. "
-                "Use reports from the same fixture revision."
+                + ("Regenerate both reports with a fingerprinting runner." if args.strict else
+                   "Use reports from the same fixture revision.")
             )
 
     if counts["api_error"] or counts["noncomparable"]:
