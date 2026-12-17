@@ -19,8 +19,10 @@ BY_PROMPT = {row["prompt"]: row for row in CASES}
 
 
 @contextmanager
-def mock_server(mixed=False):
+def mock_server(mixed=False, extra_cases=()):
     requests = []
+    by_prompt = dict(BY_PROMPT)
+    by_prompt.update({row['prompt']: row for row in extra_cases})
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -30,7 +32,7 @@ def mock_server(mixed=False):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             payload = json.loads(body)
             requests.append((self.path, payload))
-            case = BY_PROMPT[payload["messages"][0]["content"]]
+            case = by_prompt[payload["messages"][0]["content"]]
             expected = case["expected_output"]
             if mixed:
                 replacement = {
@@ -113,8 +115,11 @@ class SmokeTest(unittest.TestCase):
                 self.assertEqual(payload["temperature"], 0)
                 self.assertEqual(payload["max_tokens"], 128)
                 self.assertIs(payload["stream"], False)
-            for example in CASES:
-                self.assertNotIn(example["expected_output"], raw)
+            for example, case in zip(CASES, report["cases"]):
+                self.assertEqual(set(case), {"id", "group", "status", "definition_sha256"})
+                self.assertEqual(case["id"], example["id"])
+                self.assertEqual(case["group"], example["group"])
+                self.assertRegex(case["definition_sha256"], r"^[0-9a-f]{64}$")
             for private in ("server-metadata-sentinel", "model-name-sentinel", "127.0.0.1"):
                 self.assertNotIn(private, raw)
             self.assertEqual(self.cli(endpoint, "--report", str(path)).returncode, 2)
@@ -158,6 +163,49 @@ class SmokeTest(unittest.TestCase):
             result = self.cli(endpoint, "--data", str(path))
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(json.loads(result.stdout)["totals"], {"pass": 0, "fail": 1, "error": 0})
+
+    def test_fingerprints_and_strict_comparison_from_runner_reports(self):
+        literal = dict(CASES[0])
+        changed_prompt = dict(literal, prompt=literal["prompt"] + "\nStill copy it exactly.")
+        changed_answer = dict(literal, expected_output="another synthetic answer")
+        json_case = next(dict(case) for case in CASES if case["scoring"] == "json_object")
+        reordered_literal = dict(reversed(list(literal.items())), description="ignored metadata")
+        reordered_json = dict(json_case, expected_output=json.dumps(
+            dict(reversed(list(json.loads(json_case["expected_output"]).items()))), indent=2,
+        ))
+        with mock_server(extra_cases=[changed_prompt]) as (endpoint, _), tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            reports = {}
+            for name, rows, expected_exit in (
+                ("reference", [literal, json_case], 0),
+                ("reordered", [reordered_json, reordered_literal], 0),
+                ("prompt", [changed_prompt, json_case], 0),
+                ("answer", [changed_answer, json_case], 1),
+            ):
+                path = root / (name + ".jsonl")
+                path.write_text(
+                    "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                    encoding="utf-8",
+                )
+                report = root / (name + ".json")
+                outcome = self.cli(endpoint, "--data", str(path), "--report", str(report))
+                self.assertEqual(outcome.returncode, expected_exit, outcome.stderr)
+                reports[name] = report
+            encoded = json.loads(reports["reference"].read_text(encoding="utf-8"))
+            self.assertRegex(encoded["cases"][0]["definition_sha256"], r"^[0-9a-f]{64}$")
+            for name, expected_exit in (("reordered", 0), ("prompt", 2), ("answer", 2)):
+                outcome = subprocess.run(
+                    [sys.executable, str(HERE / "compare_reports.py"), str(reports["reference"]),
+                     str(reports[name]), "--strict", "--json"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(outcome.returncode, expected_exit, outcome.stderr)
+                comparison = json.loads(outcome.stdout)
+                self.assertEqual(comparison["unverified_definitions"], 0)
+                self.assertEqual(comparison["counts"]["regression"], 0)
+                self.assertEqual(comparison["cases"]["noncomparable"], (
+                    [{"id": literal["id"], "reason": "definition_changed"}] if expected_exit else []
+                ))
 
     def test_non_loopback_credentials_and_query_are_rejected(self):
         for url in (
