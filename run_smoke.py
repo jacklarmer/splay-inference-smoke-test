@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -68,6 +69,19 @@ def score(case, output):
     if not same_json(parsed, case["expected_object"]):
         return False, "json_mismatch"
     return True, ""
+
+
+def definition_sha256(case):
+    # Only scoring-relevant fields contribute. For JSON answers, object key order
+    # and formatting are immaterial, while JSON types and list order still matter.
+    definition = {
+        key: case[key] for key in ("id", "group", "pair_id", "prompt", "scoring")
+    }
+    definition["expected_output"] = (
+        case["expected_object"] if case["scoring"] == "json_object" else case["expected_output"]
+    )
+    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(b"splay-smoke-definition-v1\0" + canonical.encode("ascii")).hexdigest()
 
 
 def load_cases(path):
@@ -182,7 +196,10 @@ def run(cases, endpoint, args, api_key):
             passed, reason = score(case, content)
             status = "pass" if passed else "fail"
 
-        result = {"id": case["id"], "group": case["group"], "status": status}
+        result = {
+            "id": case["id"], "group": case["group"], "status": status,
+            "definition_sha256": definition_sha256(case),
+        }
         if reason:
             result["reason"] = reason
         results.append(result)
