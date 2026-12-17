@@ -18,7 +18,7 @@ python3 run_smoke.py --model YOUR_LOCAL_MODEL \
   --report smoke-report.json
 ```
 
-The runner sends the 32 synthetic prompts one at a time with temperature zero and non-streaming responses. It applies the scoring rules below, reports each case as pass, fail, or API error, and shows the four short/long pairs. A report contains case IDs, categories, and status codes, not prompts, answers, raw model responses, credentials, or server/model identifiers. Record model and engine versions separately when comparing runs.
+The runner sends the 32 synthetic prompts one at a time with temperature zero and non-streaming responses. It applies the scoring rules below, reports each case as pass, fail, or API error, and shows the four short/long pairs. A report contains case IDs, categories, status codes, and fingerprints of the public fixture definitions, not raw prompts, answers, model responses, credentials, or server/model identifiers. Use only synthetic or public fixtures: fingerprints are not a way to keep private prompts or answers secret. Record model and engine versions separately when comparing runs.
 
 The endpoint must be loopback; the runner does not use proxies, follow redirects, or retry. If the local server requires authentication, supply its key through the `SPLAY_SMOKE_API_KEY` environment variable. If you omit `--report`, JSON goes to standard output. Exit codes: 0 for all passes, 1 for scoring failures only, and 2 if any request or setup errors occurred. This is a functional check, not a latency or throughput measurement. Run the local mock-server tests with `python3 test_run_smoke.py`.
 
@@ -27,12 +27,14 @@ The same fixtures are available on [Hugging Face](https://huggingface.co/dataset
 ## Compare two reports offline
 
 ```bash
-python3 compare_reports.py baseline.json candidate.json
+python3 compare_reports.py baseline.json candidate.json --strict
 ```
 
 A regression is a pass that became a fail; an improvement is the reverse. API errors are reported separately even if both requests errored. New, missing, reclassified, or known-changed cases are noncomparable. Add `--json` for a machine-readable summary.
 
-Current runner reports contain case IDs and groups but no per-case definition fingerprints. The comparison therefore matches IDs and groups and warns that those definitions could not be verified. Use reports produced with the **same fixture revision**. If both reports supply the optional per-case `definition_sha256` field, mismatching values are reported as changed definitions; underlying prompt or answer contents are never echoed.
+The runner records a per-case `definition_sha256` fingerprint of the prompt, expected output, scoring rule, and case identity (ID, group, and lookup pair). Reordering row fields or changing unused metadata does not change the fingerprint. For JSON answers, object key order and formatting do not matter; values, types, and array order do. A mismatch is noncomparable, not a model regression.
+
+Use `--strict` in CI: a missing fingerprint on either side is also noncomparable. Omit `--strict` for older reports. The comparison falls back to matching IDs and groups when a fingerprint is absent, warns that those definitions could not be verified, and assumes both reports used the **same fixture revision**.
 
 Exit codes: **0** no scoring regressions, API errors, or noncomparable cases; **1** at least one scoring regression and no API errors or noncomparable cases; **2** an invalid report, API error, or noncomparable case. The tool makes no network calls and does not compare latency, throughput, or model quality. Run the comparator tests with `python3 test_compare_reports.py`.
 
