@@ -24,6 +24,18 @@ The endpoint must be loopback; the runner does not use proxies, follow redirects
 
 The same fixtures are available on [Hugging Face](https://huggingface.co/datasets/jacklarmer/splay-inference-smoke-test).
 
+## Compare two reports offline
+
+```bash
+python3 compare_reports.py baseline.json candidate.json
+```
+
+A regression is a pass that became a fail; an improvement is the reverse. API errors are reported separately even if both requests errored. New, missing, reclassified, or known-changed cases are noncomparable. Add `--json` for a machine-readable summary.
+
+Current runner reports contain case IDs and groups but no per-case definition fingerprints. The comparison therefore matches IDs and groups and warns that those definitions could not be verified. Use reports produced with the **same fixture revision**. If both reports supply the optional per-case `definition_sha256` field, mismatching values are reported as changed definitions; underlying prompt or answer contents are never echoed.
+
+Exit codes: **0** no scoring regressions, API errors, or noncomparable cases; **1** at least one scoring regression and no API errors or noncomparable cases; **2** an invalid report, API error, or noncomparable case. The tool makes no network calls and does not compare latency, throughput, or model quality. Run the comparator tests with `python3 test_compare_reports.py`.
+
 ## How to compare runs
 
 1. Run the same raw prompts through two configurations of the same model revision. Keep the chat template, generation limit, sampling settings, and concurrency fixed. Use greedy decoding if both engines support it and record any unavoidable differences.
